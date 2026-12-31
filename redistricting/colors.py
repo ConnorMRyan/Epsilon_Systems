@@ -1,0 +1,3 @@
+
+PARTY_A_COLOR = "#3182bd"
+PARTY_B_COLOR = "#de2d26"
