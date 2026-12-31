@@ -1,5 +1,7 @@
 import numpy as np
 import random
+from scipy import sparse
+from scipy.optimize import Bounds, LinearConstraint, milp
 
 GRID_SIZE = 50
 NUM_DISTRICTS = 18
@@ -84,16 +86,39 @@ def algorithm_genetic(rng, population_size=10, generations=20):
         population = next_gen
     return population[0]
 
-def algorithm_integer_programming(rng):
-    """Set-partitioning optimization approach."""
-    if not _PULP_AVAILABLE:
-        return algorithm_bisection(rng) # Fallback
-    
-    # Very simplified ILP: minimize compactness deviation
-    prob = _pulp.LpProblem("Redistricting", _pulp.LpMinimize)
-    # Binary vars: X[cell, district]
-    # This is O(N^2) in variables, keeping it small
-    return algorithm_bisection(rng)
+def algorithm_integer_programming(rng, rounds=4, block=2):
+    """Equal-population districts from an integer program (after Hess et al., 1965).
+
+    Each block of cells is assigned to one district centre, minimizing total squared
+    distance while keeping district populations within one block of each other. The
+    centres then move to the middle of their districts and the program is solved again.
+    """
+    side = GRID_SIZE // block
+    blocks = np.array([(r, c) for r in range(side) for c in range(side)], dtype=float)
+    n = len(blocks)
+    centres = blocks[rng.sample(range(n), NUM_DISTRICTS)]
+
+    # x[b * NUM_DISTRICTS + d] is 1 when block b belongs to district d.
+    one_district_each = sparse.kron(sparse.eye(n), np.ones((1, NUM_DISTRICTS)))
+    population = sparse.kron(np.ones((1, n)), sparse.eye(NUM_DISTRICTS))
+    constraints = [
+        LinearConstraint(one_district_each, 1, 1),
+        LinearConstraint(population, n // NUM_DISTRICTS, -(-n // NUM_DISTRICTS)),
+    ]
+
+    assignment = None
+    for _ in range(rounds):
+        cost = ((blocks[:, None, :] - centres[None, :, :]) ** 2).sum(axis=2)
+        solution = milp(cost.ravel(), integrality=np.ones(cost.size),
+                        bounds=Bounds(0, 1), constraints=constraints)
+        if solution.x is None:
+            raise RuntimeError(f"Integer program failed: {solution.message}")
+        previous, assignment = assignment, solution.x.reshape(n, NUM_DISTRICTS).argmax(axis=1)
+        if previous is not None and np.array_equal(previous, assignment):
+            break
+        centres = np.array([blocks[assignment == d].mean(axis=0) for d in range(NUM_DISTRICTS)])
+
+    return np.kron(assignment.reshape(side, side), np.ones((block, block), dtype=int))
 
 def algorithm_mcmc_flip(rng, steps=500):
     """Single-node flip MCMC proposal."""

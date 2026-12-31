@@ -1,35 +1,22 @@
 import numpy as np
 import math
-from scipy import ndimage
 
 NUM_DISTRICTS = 18
 
 def all_polsby_popper(district_map):
-    """Compute Polsby-Popper scores using 2D convolution for boundary detection."""
-    rows, cols = district_map.shape
-    dm = district_map.astype(np.float64)
+    """Polsby-Popper score (4*pi*area / perimeter^2) for each district.
 
-    # Horizontal kernel: detects left-right boundary
-    k_h = np.array([[0, 0, 0],
-                     [1, -1, 0],
-                     [0, 0, 0]], dtype=np.float64)
-    # Vertical kernel: detects up-down boundary
-    k_v = np.array([[0, 1, 0],
-                     [0, -1, 0],
-                     [0, 0, 0]], dtype=np.float64)
-
-    diff_h = ndimage.convolve(dm, k_h, mode='constant', cval=-999)
-    diff_v = ndimage.convolve(dm, k_v, mode='constant', cval=-999)
-
-    boundary = (diff_h != 0).astype(np.float64) + (diff_v != 0).astype(np.float64)
-
-    # Also count grid edges as boundaries
-    edge_mask = np.zeros((rows, cols), dtype=np.float64)
-    edge_mask[0, :] += 1
-    edge_mask[-1, :] += 1
-    edge_mask[:, 0] += 1
-    edge_mask[:, -1] += 1
-    boundary += edge_mask
+    The perimeter counts every exposed cell side: borders with other districts
+    and the edge of the grid.
+    """
+    padded = np.pad(district_map, 1, constant_values=-1)
+    centre = padded[1:-1, 1:-1]
+    exposed_sides = (
+        (centre != padded[:-2, 1:-1]).astype(int)
+        + (centre != padded[2:, 1:-1])
+        + (centre != padded[1:-1, :-2])
+        + (centre != padded[1:-1, 2:])
+    )
 
     scores = []
     for d in range(NUM_DISTRICTS):
@@ -38,11 +25,8 @@ def all_polsby_popper(district_map):
         if area == 0:
             scores.append(0.0)
             continue
-        perimeter = float(np.sum(boundary[mask]))
-        if perimeter == 0:
-            scores.append(1.0)
-        else:
-            scores.append((4 * math.pi * area) / (perimeter ** 2))
+        perimeter = int(np.sum(exposed_sides[mask]))
+        scores.append(4 * math.pi * area / perimeter ** 2)
     return scores
 
 

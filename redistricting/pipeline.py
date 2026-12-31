@@ -42,7 +42,7 @@ def _run_single_iteration(args):
         "genetic": algorithm_genetic,
         "integer_programming": algorithm_integer_programming,
         "mcmc_flip": algorithm_mcmc_flip,
-        "weighted_kmeans": algorithm_weighted_kmeans
+        "weighted_kmeans": lambda rng: algorithm_weighted_kmeans(voter_grid, rng)
     }
     
     if algorithm == "All":
@@ -84,7 +84,11 @@ def run_redistricting_pipeline(
     args_list = [(i, voter_bytes, voter_shape, seed + i, target_wins, algorithm) for i in range(iterations)]
 
     results = []
-    with ProcessPoolExecutor(max_workers=min(multiprocessing.cpu_count(), 8)) as executor:
+    with ProcessPoolExecutor(
+        max_workers=min(multiprocessing.cpu_count(), 8),
+        # Forking after the solver has started threads can deadlock, so always spawn.
+        mp_context=multiprocessing.get_context("spawn"),
+    ) as executor:
         futures = {executor.submit(_run_single_iteration, args): args[0] for args in args_list}
         for future in as_completed(futures):
             results.append(future.result())
