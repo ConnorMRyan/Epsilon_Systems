@@ -6,9 +6,8 @@ import os
 GRID_SIZE = 50
 NUM_DISTRICTS = 18
 
-def visualize(voter_grid, prob_a, best_map, best_wins, best_compact, best_scores, best_cscore, target_wins, output_dir="media"):
+def visualize(voter_grid, prob_a, best_map, best_wins, best_compact, best_scores, best_cscore, target_wins, output_dir="media", filename="redistricting_result.html"):
     os.makedirs(output_dir, exist_ok=True)
-    filename = "redistricting_result.html"
     filepath = os.path.join(output_dir, filename)
     
     # Plotly heatmap for voters

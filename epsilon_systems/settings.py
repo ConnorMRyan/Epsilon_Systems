@@ -44,7 +44,7 @@ INSTALLED_APPS = [
 
 # Celery settings
 CELERY_BROKER_URL = 'redis://localhost:6379/0'
-CELERY_RESULT_BACKEND = 'redis://localhost:6379/0'
+# Results are saved in the database, so Celery doesn't need to keep its own copy.
 
 # Media settings
 MEDIA_URL = '/media/'

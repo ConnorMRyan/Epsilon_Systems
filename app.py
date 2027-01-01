@@ -61,7 +61,7 @@ if submitted:
                 st.session_state.sim_result = data
                 break
             elif data['status'] == 'Failed':
-                st.error("Simulation failed.")
+                st.error(f"Simulation failed. {data['error']}")
                 st.stop()
             time.sleep(2)
     st.success("Generation Complete!")
