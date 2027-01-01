@@ -3,8 +3,14 @@ name = "epsilon-systems"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
+    "celery>=5.7.0",
     "django>=6.0.4",
+    "djangorestframework>=3.18.3",
     "imageio>=2.37.3",
+    "numpy>=2.4.4",
     "plotly>=6.7.0",
+    "redis>=8.2.1",
+    "requests>=2.33.1",
+    "scipy>=1.18.1",
     "streamlit>=1.57.0",
 ]
