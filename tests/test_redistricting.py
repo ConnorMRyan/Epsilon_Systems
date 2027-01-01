@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from redistricting.algorithms import algorithm_integer_programming
+from redistricting.algorithms import algorithm_flood_fill, algorithm_integer_programming
 from redistricting.metrics import all_polsby_popper
 from redistricting.pipeline import run_redistricting_pipeline
 
@@ -24,6 +24,14 @@ class PolsbyPopperTests(unittest.TestCase):
         grid = np.zeros((50, 50), dtype=int)
         grid[5:7, 5:15] = 1
         self.assertAlmostEqual(all_polsby_popper(grid)[1], 4 * math.pi * 20 / 24 ** 2)
+
+
+class FloodFillTests(unittest.TestCase):
+    def test_every_cell_gets_a_district(self):
+        for seed in range(20):
+            with self.subTest(seed=seed):
+                district_map = algorithm_flood_fill(random.Random(seed))
+                self.assertEqual(set(np.unique(district_map)), set(range(18)))
 
 
 class IntegerProgrammingTests(unittest.TestCase):

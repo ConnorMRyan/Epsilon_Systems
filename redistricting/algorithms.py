@@ -201,15 +201,19 @@ def algorithm_flood_fill(rng):
                 next_active.append(idx)
         active = next_active
 
-    # Assign remaining unassigned cells
-    for r in range(GRID_SIZE):
-        for c in range(GRID_SIZE):
-            if district_map[r, c] == -1:
-                for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
-                    nr, nc = r + dr, c + dc
-                    if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE and district_map[nr, nc] != -1:
-                        district_map[r, c] = district_map[nr, nc]
-                        break
+    # Growth can stop with pockets of unassigned cells left. Fill them from their edges
+    # inward, giving each cell to the smallest district next to it.
+    while (district_map == -1).any():
+        for r, c in np.argwhere(district_map == -1):
+            neighbors = [
+                district_map[nr, nc]
+                for nr, nc in [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]
+                if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE and district_map[nr, nc] != -1
+            ]
+            if neighbors:
+                smallest = min(neighbors, key=lambda d: sizes[d])
+                district_map[r, c] = smallest
+                sizes[smallest] += 1
 
     return district_map
 
