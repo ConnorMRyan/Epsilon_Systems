@@ -1,12 +1,10 @@
 import plotly.graph_objects as go
-import numpy as np
 from redistricting.colors import PARTY_A_COLOR, PARTY_B_COLOR
 import os
 
-GRID_SIZE = 50
-NUM_DISTRICTS = 18
+from redistricting.metrics import NUM_DISTRICTS
 
-def visualize(voter_grid, prob_a, best_map, best_wins, best_compact, best_scores, best_cscore, target_wins, output_dir="media", filename="redistricting_result.html"):
+def visualize(voter_grid, best_map, best_wins, best_compact, output_dir="media", filename="redistricting_result.html"):
     os.makedirs(output_dir, exist_ok=True)
     filepath = os.path.join(output_dir, filename)
     
@@ -22,16 +20,19 @@ def visualize(voter_grid, prob_a, best_map, best_wins, best_compact, best_scores
         showscale=False
     ))
     
-    # Add district lines
-    for r in range(GRID_SIZE):
-        for c in range(GRID_SIZE):
-            # Vertical border
-            if c + 1 < GRID_SIZE and best_map[r, c] != best_map[r, c+1]:
-                fig.add_shape(type="line", x0=c+0.5, y0=r-0.5, x1=c+0.5, y1=r+0.5, line=dict(color="black", width=2))
-            # Horizontal border
-            if r + 1 < GRID_SIZE and best_map[r, c] != best_map[r+1, c]:
-                fig.add_shape(type="line", x0=c-0.5, y0=r+0.5, x1=c+0.5, y1=r+0.5, line=dict(color="black", width=2))
-    
+    # One trace holds every border, with gaps between the pieces. A shape for each piece takes about 100 times as long.
+    x, y = [], []
+    rows, cols = best_map.shape
+    for r in range(rows):
+        for c in range(cols):
+            if c + 1 < cols and best_map[r, c] != best_map[r, c + 1]:
+                x += [c + 0.5, c + 0.5, None]
+                y += [r - 0.5, r + 0.5, None]
+            if r + 1 < rows and best_map[r, c] != best_map[r + 1, c]:
+                x += [c - 0.5, c + 0.5, None]
+                y += [r + 0.5, r + 0.5, None]
+    fig.add_trace(go.Scatter(x=x, y=y, mode="lines", line=dict(color="black", width=2), hoverinfo="skip"))
+
     fig.update_layout(
         title=f"Selected Map – Party A wins {best_wins}/{NUM_DISTRICTS} (Compact: {best_compact:.3f})",
         xaxis=dict(showgrid=False, zeroline=False, showticklabels=False),

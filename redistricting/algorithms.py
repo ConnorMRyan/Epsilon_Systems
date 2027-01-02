@@ -1,10 +1,12 @@
+import heapq
+
 import numpy as np
-import random
 from scipy import sparse
 from scipy.optimize import Bounds, LinearConstraint, milp
 
-GRID_SIZE = 50
-NUM_DISTRICTS = 18
+from redistricting.grid import GRID_SIZE, neighbours
+from redistricting.metrics import IDEAL_SIZE, NUM_DISTRICTS, POPULATION_TOLERANCE
+
 CELLS_PER_DISTRICT = GRID_SIZE * GRID_SIZE // NUM_DISTRICTS
 
 def _bisect(region, num_parts, rng, attempts=3):
@@ -13,7 +15,7 @@ def _bisect(region, num_parts, rng, attempts=3):
         return [region]
     left_parts = num_parts // 2
     right_parts = num_parts - left_parts
-    left_size = left_parts * CELLS_PER_DISTRICT
+    left_size = round(len(region) * left_parts / num_parts)
 
     best_split = None
     best_score = -1
@@ -46,21 +48,62 @@ def _bbox_compactness(cells):
     bbox_area = (max(rs) - min(rs) + 1) * (max(cs) - min(cs) + 1)
     return len(cells) / bbox_area
 
+def _balanced_split(cells, rng):
+    """Splits a connected region into two connected halves of near-equal size, or returns None.
+
+    Draws a random spanning tree, then looks for a branch that holds about half of the cells.
+    """
+    root = rng.choice(sorted(cells))
+    parent = {root: None}
+    order = [root]
+    # Prim's algorithm with random weights.
+    frontier = [(rng.random(), n, root) for n in neighbours(*root) if n in cells]
+    heapq.heapify(frontier)
+    while frontier:
+        _, cell, source = heapq.heappop(frontier)
+        if cell in parent:
+            continue
+        parent[cell] = source
+        order.append(cell)
+        for n in neighbours(*cell):
+            if n in cells and n not in parent:
+                heapq.heappush(frontier, (rng.random(), n, cell))
+
+    weights = dict.fromkeys(cells, 1)
+    for cell in reversed(order[1:]):
+        weights[parent[cell]] += weights[cell]
+    slack = IDEAL_SIZE * POPULATION_TOLERANCE
+    cuts = [
+        cell for cell in order[1:]
+        if all(abs(size - IDEAL_SIZE) <= slack for size in (weights[cell], len(cells) - weights[cell]))
+    ]
+    if not cuts:
+        return None
+    branch = {rng.choice(cuts)}
+    for cell in order:
+        if parent[cell] in branch:
+            branch.add(cell)
+    return branch
+
+
 def algorithm_recombination(rng, iterations=100):
-    """Recombination (ReCom) algorithm: merge and split adjacent districts."""
-    district_map = algorithm_bisection(rng)
-    # Simple ReCom: Pick two adjacent districts, merge them, and re-split
+    """Recombination (ReCom): merge two districts that touch, then split them again along a random spanning tree."""
+    from redistricting.legal import enforce_contiguity
+
+    district_map = enforce_contiguity(algorithm_bisection(rng))
     for _ in range(iterations):
-        d1, d2 = rng.sample(range(NUM_DISTRICTS), 2)
-        mask = (district_map == d1) | (district_map == d2)
-        # Simplified: pick a random cut in the combined mask
-        coords = np.argwhere(mask)
-        rng.shuffle(coords)
-        split_idx = len(coords) // 2
-        
-        district_map[mask] = d1
-        for r, c in coords[:split_idx]:
-            district_map[r, c] = d2
+        r, c = rng.randrange(GRID_SIZE), rng.randrange(GRID_SIZE)
+        d1 = district_map[r, c]
+        others = sorted({int(district_map[n]) for n in neighbours(r, c)} - {int(d1)})
+        if not others:
+            continue
+        d2 = rng.choice(others)
+        cells = set(map(tuple, np.argwhere((district_map == d1) | (district_map == d2)).tolist()))
+        half = _balanced_split(cells, rng)
+        if half is None:
+            continue
+        for cell in cells:
+            district_map[cell] = d1 if cell in half else d2
     return district_map
 
 def algorithm_genetic(rng, population_size=10, generations=20):
@@ -217,25 +260,29 @@ def algorithm_flood_fill(rng):
 
     return district_map
 
-def algorithm_weighted_kmeans(voter_grid, rng, max_iter=25, pw=3.0):
-    idx = list(range(GRID_SIZE*GRID_SIZE)); rng.shuffle(idx)
-    cr  = np.array([idx[d]//GRID_SIZE for d in range(NUM_DISTRICTS)],dtype=float)
-    cc_ = np.array([idx[d]%GRID_SIZE  for d in range(NUM_DISTRICTS)],dtype=float)
-    R,C = np.mgrid[0:GRID_SIZE,0:GRID_SIZE].astype(float)
-    dm  = np.zeros((GRID_SIZE,GRID_SIZE),dtype=int)
-    for _ in range(max_iter):
-        old  = dm.copy()
-        sizes= np.array([float(np.sum(dm==d)) for d in range(NUM_DISTRICTS)])
-        cost = np.zeros((NUM_DISTRICTS,GRID_SIZE,GRID_SIZE))
-        for d in range(NUM_DISTRICTS):
-            cost[d]=(R-cr[d])**2+(C-cc_[d])**2+pw*max(0,sizes[d]-CELLS_PER_DISTRICT)
-        dm=np.argmin(cost,axis=0).astype(int)
-        for d in range(NUM_DISTRICTS):
-            mask=dm==d
-            if np.any(mask):
-                coords=np.argwhere(mask)
-                cr[d]=float(np.mean(coords[:,0])); cc_[d]=float(np.mean(coords[:,1]))
-        if np.array_equal(dm,old): break
-    # Import locally or use a helper to avoid circularity if enforce_contiguity was in algorithms (it's not)
+def algorithm_weighted_kmeans(rng, rounds=60):
+    """k-means where each centre has a handicap, adjusted until every district attracts about as many cells."""
     from redistricting.legal import enforce_contiguity
-    return enforce_contiguity(dm)
+
+    cells = np.array([(r, c) for r in range(GRID_SIZE) for c in range(GRID_SIZE)], dtype=float)
+    centres = cells[rng.sample(range(len(cells)), NUM_DISTRICTS)]
+    handicap = np.zeros(NUM_DISTRICTS)
+    for _ in range(rounds):
+        distance = ((cells[:, None, :] - centres[None, :, :]) ** 2).sum(axis=2)
+        assignment = (distance + handicap).argmin(axis=1)
+        sizes = np.bincount(assignment, minlength=NUM_DISTRICTS)
+        handicap += 0.3 * (sizes - IDEAL_SIZE)
+        for d in np.flatnonzero(sizes):
+            centres[d] = cells[assignment == d].mean(axis=0)
+    return enforce_contiguity(assignment.reshape(GRID_SIZE, GRID_SIZE))
+
+
+ALGORITHMS = {
+    "bisection": algorithm_bisection,
+    "flood_fill": algorithm_flood_fill,
+    "recombination": algorithm_recombination,
+    "genetic": algorithm_genetic,
+    "integer_programming": algorithm_integer_programming,
+    "mcmc_flip": algorithm_mcmc_flip,
+    "weighted_kmeans": algorithm_weighted_kmeans,
+}

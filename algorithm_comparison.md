@@ -1,28 +1,17 @@
-# Redistricting Algorithm Comparison
+# Algorithm comparison
 
-> **Generated:** 2026-04-30 21:19  |  **Grid:** 50×50  |  **Districts:** 18  |  **Target A wins:** 6/18 (35%)
+Each algorithm drew 20 maps per target, over the same 2,500 voters (seed 42). Every map was then refined by simulated annealing, so the table compares starting points, not finished methods.
 
-## Results
+Run `uv run python compare.py` to rebuild this file.
 
-| Algorithm | Time (s) | A Wins | Compactness | Advantage | Composite Score |
+| Algorithm | Hit 4 of 18 wins | Hit 9 of 18 wins | Hit 12 of 18 wins | Compactness of best map at 9 wins | Seconds for 60 maps |
 |:---|---:|---:|---:|---:|---:|
-| Rot. Bisection | 0.12 | 10 | 1.5127 | +0.0556 | **3.2436** |
-| ReCom | 0.56 | 7.5 | 1.6620 | -0.0833 | **0.6690** |
-| Weighted k-Means | 0.03 | 9.5 | 0.5240 | +0.0278 | **3.2380** |
-| Genetic Algorithm | 4.79 | 6 | 1.2378 | -0.1667 | **-0.6189** |
-| Integer Prog. | 0.00 | 8.5 | 1.3349 | -0.0278 | **1.8325** |
-| MCMC (node-flip) | 7.36 | 8 | 0.2293 | -0.0556 | **1.8854** |
+| bisection | 15/20 | 20/20 | 20/20 | 0.67 | 6.6 |
+| flood_fill | 14/20 | 20/20 | 18/20 | 0.58 | 4.6 |
+| recombination | 15/20 | 20/20 | 19/20 | 0.64 | 5.0 |
+| genetic | 14/20 | 20/20 | 18/20 | 0.69 | 10.6 |
+| integer_programming | 18/20 | 20/20 | 18/20 | 0.66 | 13.7 |
+| mcmc_flip | 14/20 | 20/20 | 18/20 | 0.66 | 4.7 |
+| weighted_kmeans | 15/20 | 20/20 | 16/20 | 0.69 | 5.7 |
 
-## Category Leaders
-
-| Category | Winner |
-|:---|:---|
-| Fastest | **Integer Prog.** |
-| Most compact | **ReCom** |
-| Most A wins | **Rot. Bisection** |
-| Best composite score | **Genetic Algorithm** |
-
----
-*Compactness: mean Polsby–Popper score — higher is more compact (max 1.0)*  
-*Composite score = |A wins − target| − 0.5 × compactness — lower is better*  
-*Rot. Bisection uses 32 projection angles; MCMC compactness weight = 1.5 × global β*
+Compactness is the mean Polsby-Popper score, where a circle scores 1 and a square 0.785.

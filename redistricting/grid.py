@@ -3,6 +3,13 @@ import math
 
 GRID_SIZE = 50
 
+
+def neighbours(r, c):
+    """The cells above, below, left and right that are on the grid."""
+    around = ((r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1))
+    return [(nr, nc) for nr, nc in around if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE]
+
+
 def create_voter_grid(seed=42):
     """Create a 50x50 voter grid with clustered population densities."""
     rng = np.random.RandomState(seed)

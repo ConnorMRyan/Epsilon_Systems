@@ -1,7 +1,26 @@
 import numpy as np
 import math
 
+from scipy import ndimage
+
+from redistricting.grid import GRID_SIZE
+
 NUM_DISTRICTS = 18
+IDEAL_SIZE = GRID_SIZE ** 2 / NUM_DISTRICTS
+# How far a district may be from equal population, as a share of the average.
+POPULATION_TOLERANCE = 0.05
+
+
+def check_districts(district_map):
+    """Whether every district is one connected piece, and how far the worst one is from equal population."""
+    pieces = [ndimage.label(district_map == d)[1] for d in range(NUM_DISTRICTS)]
+    sizes = np.bincount(district_map.ravel(), minlength=NUM_DISTRICTS)
+    deviation = float(np.abs(sizes / IDEAL_SIZE - 1).max())
+    return {
+        "connected": all(n == 1 for n in pieces),
+        "population_deviation": deviation,
+        "equal_population": deviation <= POPULATION_TOLERANCE,
+    }
 
 def all_polsby_popper(district_map):
     """Polsby-Popper score (4*pi*area / perimeter^2) for each district.
@@ -45,7 +64,7 @@ def count_a_wins(voter_grid, district_map):
         b_count = int(np.sum(voter_grid[mask] == 1))
         if a_count > b_count:
             wins += 1
-        elif a_count == b_count:
+        elif a_count == b_count and a_count > 0:
             wins += 0.5
     return wins
 
@@ -61,7 +80,7 @@ def composite_score(a_wins, compactness, target, beta=0.5):
 
 def calculate_fairness_metrics(voter_grid, district_map):
     """
-    Calculates the Efficiency Gap and Mean-Median Difference.
+    Calculates the Efficiency Gap and Mean-Median Difference. Positive values favor Party A.
     Assumes Party A is represented by 0 and Party B by 1.
     """
     wasted_a = 0
@@ -96,11 +115,13 @@ def calculate_fairness_metrics(voter_grid, district_map):
 
     mean_share = float(np.mean(a_vote_shares))
     median_share = float(np.median(a_vote_shares))
-    mean_median_diff = mean_share - median_share
+    # A mean above the median means A's voters are packed into a few districts, which hurts A. Subtracting this
+    # way round makes positive favor A, as it does for the efficiency gap.
+    median_mean_diff = median_share - mean_share
 
     return {
         "efficiency_gap": efficiency_gap,
-        "mean_median_diff": mean_median_diff,
+        "median_mean_diff": median_mean_diff,
         "mean_a_share": mean_share,
         "median_a_share": median_share
     }

@@ -9,6 +9,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **kwargs):
         media_root = settings.MEDIA_ROOT
+        if not os.path.isdir(media_root):
+            return  # No map has been drawn yet.
         seven_days_ago = time.time() - 7 * 86400
 
         for filename in os.listdir(media_root):
