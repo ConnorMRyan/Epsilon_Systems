@@ -1,31 +1,31 @@
 import streamlit as st
-import streamlit.components.v1 as components
 import requests
 import time
 
 st.set_page_config(layout="wide")
-st.title("Redistricting Visualizer V4 (Decoupled)")
+st.title("Redistricting Simulator")
 
 # Sidebar
 st.sidebar.header("Configuration")
 mode = st.sidebar.selectbox("Mode", ["gerrymander", "fair"])
-party = st.sidebar.selectbox("Favoured Party", ["A", "B"])
-target_pct = st.sidebar.slider("Target Win %", 0, 100, 65)
+if mode == "gerrymander":
+    party = st.sidebar.selectbox("Favored party", ["A", "B"])
+    target_pct = st.sidebar.slider("Districts that party should win (%)", 0, 100, 65)
+else:
+    party, target_pct = "A", 50
+    st.sidebar.caption("Aims for seats in proportion to each party's votes.")
 iterations = st.sidebar.number_input("Number of Iterations", 1, 5000, 100)
-seed = st.sidebar.number_input("Random Seed", 1, 10000, 42)
+seed = st.sidebar.number_input("Random Seed", 0, 10000, 42)
 algorithm = st.sidebar.selectbox("Algorithm", [
     "All", "bisection", "flood_fill", "recombination", "genetic", "integer_programming", "mcmc_flip", "weighted_kmeans"
 ])
-legal = st.sidebar.checkbox("Check legal constraints")
-animate = st.sidebar.checkbox("Enable animation")
-comparison = st.sidebar.checkbox("Run comparison")
 submitted = st.sidebar.button("Generate Map")
 
 BACKEND_URL = "http://localhost:8000"
 
 # Tabs
-tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
-    "Map", "Fairness Dashboard", "Legal Check", "Comparison", "Animation", "Output Files", "History"
+map_tab, fairness_tab, rules_tab, algorithms_tab, history_tab = st.tabs([
+    "Map", "Fairness", "District rules", "Algorithms", "History"
 ])
 
 # Global state for simulation results
@@ -40,9 +40,6 @@ if submitted:
         "target_pct": float(target_pct),
         "iterations": iterations,
         "seed": seed,
-        "legal": legal,
-        "animate": animate,
-        "comparison": comparison
     }
     
     with st.spinner("Initiating simulation..."):
@@ -69,35 +66,59 @@ if submitted:
 # Rendering
 data = st.session_state.sim_result
 if data:
-    with tab1:
+    with map_tab:
         st.header("Map")
+        st.write(
+            f"Party A wins **{data['best_wins']:g}** of 18 districts and Party B wins **{18 - data['best_wins']:g}**. "
+            f"The target was {data['target_wins']} for Party A."
+        )
         if data.get('map_image_path'):
-            # Serve as iframe
-            map_url = f"{BACKEND_URL}/media/{data['map_image_path']}"
-            components.iframe(map_url, height=650)
-        st.write(f"**Mode:** {data['mode']}")
-        st.write(f"**Party:** {data['party']}")
-        st.write(f"**Best Wins:** {data['best_wins']}")
-        st.write(f"**Compactness:** {data['compactness']:.3f}")
-        st.write(f"**Score:** {data['score']:.3f}")
+            st.iframe(f"{BACKEND_URL}/media/{data['map_image_path']}", height=650)
+        st.write(f"**Algorithm:** {data['best_algorithm']}")
+        st.write(f"**Compactness (a circle scores 1):** {data['compactness']:.3f}")
+        st.write(f"**Score (lower is better):** {data['score']:.3f}")
 
-    with tab2:
-        st.header("Partisan Fairness Metrics")
-        metrics = data.get("fairness_metrics", {})
-        eg = metrics.get("efficiency_gap", 0.0)
-        mmd = metrics.get("mean_median_diff", 0.0)
+    with fairness_tab:
+        st.header("Partisan fairness")
+        for column, label, key in zip(
+            st.columns(2), ["Efficiency gap", "Mean-median difference"], ["efficiency_gap", "median_mean_diff"]
+        ):
+            value = data["fairness_metrics"][key]
+            lean = "Favors neither party" if abs(value) < 0.00005 else f"Favors {'A' if value > 0 else 'B'}"
+            column.metric(label, f"{abs(value):.2%}")
+            column.caption(lean)
 
-        col1, col2 = st.columns(2)
-        eg_party = "Favors A" if eg > 0 else "Favors B"
-        col1.metric(label="Efficiency Gap", value=f"{abs(eg):.2%}", delta=f"{eg_party}")
-        mmd_party = "Favors A" if mmd > 0 else "Favors B"
-        col2.metric(label="Mean-Median Difference", value=f"{abs(mmd):.2%}", delta=f"{mmd_party}")
+    with rules_tab:
+        st.header("District rules")
+        checks = data["checks"]
+        st.write("✅" if checks["connected"] else "❌", "Every district is one connected piece.")
+        st.write(
+            "✅" if checks["equal_population"] else "❌",
+            f"Every district is within 5% of equal population. The furthest is off by {checks['population_deviation']:.1%}.",
+        )
+        st.caption("These are two basic rules, not a legal review.")
 
-with tab7:
+    with algorithms_tab:
+        st.header("Algorithms")
+        st.write("The best map from each algorithm. Choose All and at least 7 iterations to compare every one.")
+        st.dataframe([
+            {
+                "Algorithm": row["algorithm"],
+                "Maps": row["maps"],
+                "Hit the target": row["hit_target"],
+                "Party A wins": row["best_wins"],
+                "Compactness": round(row["compactness"], 3),
+                "Furthest from equal population": f"{row['population_deviation']:.1%}",
+            }
+            for row in data["by_algorithm"]
+        ], hide_index=True)
+
+with history_tab:
     st.header("Simulation History")
     if st.button("Refresh History"):
         resp = requests.get(f"{BACKEND_URL}/api/simulations/history/")
         if resp.status_code == 200:
-            st.table(resp.json())
+            shown = ["created_at", "status", "mode", "party", "algorithm", "target_wins", "best_wins", "compactness", "error"]
+            st.dataframe([{key: row[key] for key in shown} for row in resp.json()], hide_index=True)
         else:
             st.error("Failed to fetch history")

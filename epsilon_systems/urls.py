@@ -18,8 +18,13 @@ from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
+from django.views.decorators.clickjacking import xframe_options_exempt
+from django.views.static import serve
+
+# The Streamlit app shows finished maps in a frame, which Django refuses by default.
+show_map = xframe_options_exempt(serve)
 
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('', include('simulations.urls')),
-] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+] + static(settings.MEDIA_URL, view=show_map, document_root=settings.MEDIA_ROOT)

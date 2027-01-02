@@ -2,8 +2,8 @@ from scipy import ndimage
 import numpy as np
 from collections import deque
 
-GRID_SIZE = 50
-NUM_DISTRICTS = 18
+from redistricting.grid import GRID_SIZE
+from redistricting.metrics import NUM_DISTRICTS
 
 def enforce_contiguity(district_map):
     """Ensure every district forms a single connected component."""

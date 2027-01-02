@@ -1,16 +1,24 @@
+import tempfile
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.middleware.clickjacking import XFrameOptionsMiddleware
+from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.utils import timezone
 from kombu.exceptions import OperationalError
+
+from epsilon_systems.urls import show_map
 
 from . import jobs, tasks
 from .models import SimulationHistory
 
 JOB = {'mode': 'fair', 'party': 'A', 'algorithm': 'bisection', 'target_pct': 50, 'iterations': 1, 'seed': 1}
-RESULT = SimpleNamespace(best_map=None, best_wins=9, best_compactness=0.25, best_score=0.1)
+RESULT = SimpleNamespace(
+    best_map=None, best_wins=8.5, best_algorithm='bisection', best_compactness=0.25, best_score=0.1, target_wins=9,
+    checks={}, by_algorithm=[],
+)
 
 
 def make_job(**values):
@@ -36,7 +44,7 @@ class ApiTest(TestCase):
 
     @patch('simulations.views.enqueue')
     def test_unusable_input_is_refused(self, enqueue):
-        for bad in ({'algorithm': 'nonsense'}, {'iterations': 0}, {'target_pct': 101}):
+        for bad in ({'algorithm': 'nonsense'}, {'iterations': 0}, {'target_pct': 101}, {'mode': 'nonsense'}, {'party': 'Z'}, {'seed': -5}):
             self.assertEqual(self.post(**bad).status_code, 400, bad)
         enqueue.assert_not_called()
 
@@ -53,16 +61,26 @@ class ApiTest(TestCase):
         self.assertEqual((sim.status, sim.error), ('Failed', 'The job queue was unavailable.'))
 
 
+class MapTest(SimpleTestCase):
+    def test_the_streamlit_app_can_show_a_map_in_a_frame(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'map.html').write_text('a map')
+            respond = XFrameOptionsMiddleware(lambda request: show_map(request, 'map.html', document_root=folder))
+            response = respond(RequestFactory().get('/media/map.html'))
+            self.assertEqual(b''.join(response.streaming_content), b'a map')
+        self.assertNotIn('X-Frame-Options', response.headers)
+
+
 @patch('simulations.tasks.calculate_fairness_metrics', return_value={})
 @patch('simulations.tasks.visualize', side_effect=lambda *args, filename: f'media/{filename}')
-@patch('simulations.tasks.run_redistricting_pipeline', return_value=(RESULT, None, None, None))
+@patch('simulations.tasks.run_redistricting_pipeline', return_value=(RESULT, None, None))
 class TaskTest(TestCase):
     def test_each_job_gets_its_own_map(self, *_):
         sims = [make_job(), make_job()]
         for sim in sims:
             tasks.run_simulation_task(sim.pk)
             sim.refresh_from_db()
-            self.assertEqual((sim.status, sim.map_image_path), ('Completed', f'{sim.pk}.html'))
+            self.assertEqual((sim.status, sim.best_wins, sim.map_image_path), ('Completed', 8.5, f'{sim.pk}.html'))
 
     def test_a_repeated_message_does_not_run_the_job_again(self, pipeline, *_):
         sim = make_job()
@@ -83,7 +101,7 @@ class TaskTest(TestCase):
 
         def reassign(*args):
             SimulationHistory.objects.filter(pk=sim.pk).update(attempts=2)
-            return RESULT, None, None, None
+            return RESULT, None, None
 
         pipeline.side_effect = reassign
         tasks.run_simulation_task(sim.pk)

@@ -1,25 +1,14 @@
 from dataclasses import dataclass
 import numpy as np
 import random
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor
 import multiprocessing
 
 from redistricting.grid import create_voter_grid
-from redistricting.algorithms import (
-    algorithm_bisection, 
-    algorithm_flood_fill,
-    algorithm_recombination,
-    algorithm_genetic,
-    algorithm_integer_programming,
-    algorithm_mcmc_flip,
-    algorithm_weighted_kmeans
-)
+from redistricting.algorithms import ALGORITHMS
 from redistricting.legal import enforce_contiguity
 from redistricting.annealing import simulated_annealing
-from redistricting.metrics import count_a_wins, mean_compactness, composite_score
-
-GRID_SIZE = 50
-NUM_DISTRICTS = 18
+from redistricting.metrics import NUM_DISTRICTS, check_districts, composite_score, count_a_wins, mean_compactness
 
 @dataclass
 class RedistrictingResult:
@@ -28,78 +17,91 @@ class RedistrictingResult:
     best_wins: float
     best_compactness: float
     best_score: float
-    png_path: str = "redistricting_result.png"
+    target_wins: int
+    checks: dict
+    by_algorithm: list
 
 def _run_single_iteration(args):
     i, voter_grid_bytes, voter_grid_shape, seed, target_wins, algorithm = args
     voter_grid = np.frombuffer(voter_grid_bytes, dtype=int).reshape(voter_grid_shape)
     rng = random.Random(seed)
 
-    algos = {
-        "bisection": algorithm_bisection,
-        "flood_fill": algorithm_flood_fill,
-        "recombination": algorithm_recombination,
-        "genetic": algorithm_genetic,
-        "integer_programming": algorithm_integer_programming,
-        "mcmc_flip": algorithm_mcmc_flip,
-        "weighted_kmeans": lambda rng: algorithm_weighted_kmeans(voter_grid, rng)
-    }
-    
-    if algorithm == "All":
-        algo_names = list(algos.keys())
-        algo_name = algo_names[i % len(algo_names)]
-        algo_func = algos[algo_name]
-    else:
-        algo_name = algorithm
-        algo_func = algos.get(algorithm, algorithm_bisection)
-
-    dmap = algo_func(rng)
+    # "All" takes the algorithms in turn.
+    algo_name = list(ALGORITHMS)[i % len(ALGORITHMS)] if algorithm == "All" else algorithm
+    dmap = ALGORITHMS[algo_name](rng)
 
     dmap = enforce_contiguity(dmap)
     dmap = simulated_annealing(voter_grid, dmap, target=target_wins, rng=rng)
-    dmap = enforce_contiguity(dmap)
 
     a_wins = count_a_wins(voter_grid, dmap)
-    mc, scores = mean_compactness(dmap)
-    cscore = composite_score(a_wins, mc, target=target_wins)
-    return (a_wins, dmap, algo_name, mc, scores, cscore)
+    compactness, _ = mean_compactness(dmap)
+    return {
+        "map": dmap,
+        "algorithm": algo_name,
+        "wins": a_wins,
+        "hit": a_wins == target_wins,
+        "compactness": compactness,
+        "score": composite_score(a_wins, compactness, target=target_wins),
+        "checks": check_districts(dmap),
+    }
 
-def run_redistricting_pipeline(
-    mode: str,
-    party: str,
-    algorithm: str,
-    target_pct: float,
-    iterations: int,
-    seed: int,
-    legal: bool,
-    animate: bool,
-    comparison: bool,
-):
+def choose_target(mode, party, target_pct, voter_grid):
+    """How many districts Party A should win.
+
+    A fair map gives each party seats in proportion to its votes, so only a gerrymander uses `party` and `target_pct`.
+    """
+    if mode == "fair":
+        return round(NUM_DISTRICTS * float(np.mean(voter_grid == 0)))
+    wins = round(NUM_DISTRICTS * target_pct / 100)
+    return wins if party == "A" else NUM_DISTRICTS - wins
+
+
+def compare_algorithms(results):
+    """One row per algorithm, with its best map and how often its maps hit the target."""
+    rows = []
+    for name in dict.fromkeys(r["algorithm"] for r in results):
+        mine = [r for r in results if r["algorithm"] == name]
+        best = min(mine, key=_rank)
+        rows.append({
+            "algorithm": name,
+            "maps": len(mine),
+            "hit_target": sum(r["hit"] for r in mine),
+            "best_wins": best["wins"],
+            "compactness": best["compactness"],
+            "population_deviation": best["checks"]["population_deviation"],
+        })
+    return rows
+
+
+def _rank(result):
+    """Maps that break a rule come last, then the lowest score wins."""
+    checks = result["checks"]
+    return not (checks["connected"] and checks["equal_population"]), result["score"]
+
+
+def run_redistricting_pipeline(mode, party, algorithm, target_pct, iterations, seed):
     voter_grid, prob_a = create_voter_grid(seed=seed)
-    target_wins = NUM_DISTRICTS * target_pct // 100
+    target_wins = choose_target(mode, party, target_pct, voter_grid)
 
-    voter_bytes = voter_grid.tobytes()
-    voter_shape = voter_grid.shape
-    
-    args_list = [(i, voter_bytes, voter_shape, seed + i, target_wins, algorithm) for i in range(iterations)]
-
-    results = []
+    args_list = [
+        (i, voter_grid.tobytes(), voter_grid.shape, seed + i, target_wins, algorithm) for i in range(iterations)
+    ]
     with ProcessPoolExecutor(
         max_workers=min(multiprocessing.cpu_count(), 8),
         # Forking after the solver has started threads can deadlock, so always spawn.
         mp_context=multiprocessing.get_context("spawn"),
     ) as executor:
-        futures = {executor.submit(_run_single_iteration, args): args[0] for args in args_list}
-        for future in as_completed(futures):
-            results.append(future.result())
+        # Results come back in order, so a tie always goes to the same map.
+        results = list(executor.map(_run_single_iteration, args_list))
 
-    best = min(results, key=lambda r: r[5])
-    best_wins, best_map, best_algo, best_compact, best_scores, best_cscore = best
-    
+    best = min(results, key=_rank)
     return RedistrictingResult(
-        best_map=best_map,
-        best_algorithm=best_algo,
-        best_wins=best_wins,
-        best_compactness=best_compact,
-        best_score=best_cscore
-    ), voter_grid, prob_a, best_scores
+        best_map=best["map"],
+        best_algorithm=best["algorithm"],
+        best_wins=best["wins"],
+        best_compactness=best["compactness"],
+        best_score=best["score"],
+        target_wins=target_wins,
+        checks=best["checks"],
+        by_algorithm=compare_algorithms(results),
+    ), voter_grid, prob_a
